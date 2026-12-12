@@ -55,7 +55,7 @@ export class AgentforceTransport {
     for (const candidate of host ? [host] : HOSTS) {
       const result = await this.json(`https://${candidate}${path}`, {
         method: body === undefined ? 'GET' : 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json', 'x-client-name': 'zana', 'x-attributed-client': 'no-builder', 'x-sfdc-app-context': 'EinsteinGPT', 'x-client-feature-id': 'ai-platform-models-connected-app' },
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json', 'x-client-name': 'zana', 'x-attributed-client': 'no-builder', 'x-sfdc-app-context': 'EinsteinGPT', ...(path.includes('/models/') ? { 'x-client-feature-id': 'ai-platform-models-connected-app' } : {}) },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {})
       }, signal);
       if (result.status === 404 && !host && candidate !== HOSTS.at(-1)) continue;
