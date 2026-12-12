@@ -15,6 +15,21 @@ export function assertToolkitImports(outputs) {
   }
 }
 
+/** esbuild reports native paths: backslashes on Windows. Match on forward slashes only. */
+export function toPosix(path) { return path.split('\\').join('/'); }
+
+/** Classify a loaded file by the source rewrites it needs, on any platform. */
+export function classifyToolkitSource(path, packageRoot) {
+  const file = toPosix(path);
+  const inPackage = file.startsWith(toPosix(packageRoot) + '/');
+  return {
+    inPackage,
+    codeAnalyzer: inPackage && /\/code-analyzer-[^/]+\.js$/.test(file),
+    negotiate: file.endsWith('/proxy-agent-negotiate/dist/index.js'),
+    memoryLogger: file.endsWith('/@salesforce/core/lib/logger/memoryLogger.js')
+  };
+}
+
 /** A prerequisite check must inspect the installed package without npm name resolution. */
 export function patchCodeAnalyzerProbe(source) {
   const probe = 'exec("sf", ["plugins", "inspect", "code-analyzer", "--json"]';
@@ -54,13 +69,14 @@ export async function buildToolkitRuntime(output = join(pluginRoot, 'toolkit-run
         setup(build) {
           build.onLoad({ filter: /\.[cm]?js$/ }, async args => {
             let source = await readFile(args.path, 'utf8');
-            if (args.path.startsWith(packageRoot + '/') && /\/code-analyzer-[^/]+\.js$/.test(args.path)) {
+            const kind = classifyToolkitSource(args.path, packageRoot);
+            if (kind.codeAnalyzer) {
               // A short name makes oclif query npm before inspecting the local
               // plugin. Offline hosts and private certificate chains then time
               // out even when Code Analyzer is already installed and ready.
               return { contents: patchCodeAnalyzerProbe(source), loader: 'js' };
             }
-            if (args.path.endsWith('/proxy-agent-negotiate/dist/index.js')) {
+            if (kind.negotiate) {
               // Only the Negotiate callback loads this native peer. Route that
               // callback through its existing missing-peer handler with a plugin-specific hint.
               const optionalPeer = "await import('kerberos')";
@@ -70,25 +86,25 @@ export async function buildToolkitRuntime(output = join(pluginRoot, 'toolkit-run
                 .replace(installHint, 'The compiled Salesforce plugin does not include this native addon.');
               return { contents: source, loader: 'js' };
             }
-            if (args.path.startsWith(packageRoot + '/') && source.includes('var require2 = createRequire(import.meta.url);')) {
+            if (kind.inPackage && source.includes('var require2 = createRequire(import.meta.url);')) {
               // The standalone SDK loads the SOQL parser and validator with
               // createRequire. Expose their literal imports to esbuild.
               source = source.replace(/\brequire2\(("(?:@salesforce\/soql-common|@salesforce\/soql-language-server\/lib\/validator|vscode-languageserver-textdocument)")\)/g, 'require($1)');
               return { contents: source, loader: 'js' };
             }
-            if (args.path.startsWith(packageRoot + '/') && source.includes('import(AGENTFORCE_SDK_PACKAGE)')) {
+            if (kind.inPackage && source.includes('import(AGENTFORCE_SDK_PACKAGE)')) {
               // This computed import evades esbuild's dependency graph and
               // otherwise silently depends on the development node_modules.
               if (!source.includes('AGENTFORCE_SDK_PACKAGE = "@sf-agentscript/agentforce"')) throw Error('Toolkit Agent Script SDK contract changed');
               source = source.replaceAll('import(AGENTFORCE_SDK_PACKAGE)', 'import("@sf-agentscript/agentforce")');
               return { contents: source, loader: 'js' };
             }
-            if (args.path.endsWith('/@salesforce/core/lib/logger/memoryLogger.js')) {
+            if (kind.memoryLogger) {
               if (!source.includes('this.loggedData.push(')) throw Error('Toolkit logger buffer contract changed');
               source = source.replace('this.loggedData.push(', 'if (this.loggedData.length >= 64) this.loggedData.shift(); this.loggedData.push(');
               return { contents: source, loader: 'js' };
             }
-            if (!source.includes('__dirname') || args.path.startsWith(packageRoot + '/')) return;
+            if (!source.includes('__dirname') || kind.inPackage) return;
             let root = dirname(args.path);
             while (!(await stat(join(root, 'package.json')).catch(() => null))) {
               const parent = dirname(root); if (parent === root) throw Error('Cannot resolve package resource directory'); root = parent;
