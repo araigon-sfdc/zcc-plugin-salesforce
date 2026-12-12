@@ -2,6 +2,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, symli
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { pnpmSpawn, spawnFailureMessage } from './pnpm-command.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const host = process.env.ZCC_HOST_REPO && resolve(process.env.ZCC_HOST_REPO);
 if (!host || !existsSync(join(host, 'e2e/fixtures/app.ts'))) throw Error('Set ZCC_HOST_REPO to a Zana checkout for built Electron integration tests.');
@@ -64,6 +65,8 @@ export const test = base.extend({ app: async ({ app, home, launchEnv }, use) => 
     source = source.replace(/window\.cc\.extensions\.install\(\{\s*kind:\s*['"]bundled['"],\s*id:\s*['"]salesforce['"]\s*\}\)/g, "Promise.resolve({ ok: true })");
     writeFileSync(join(staged, name), source);
   }
-  const run = spawnSync('pnpm', ['test:e2e', '--', staged, ...process.argv.slice(2)], { cwd: host, stdio: 'inherit', env: { ...process.env, ZCC_BUNDLED_PLUGINS_DIR: overlay, SALESFORCE_PLUGIN_RUNTIME: join(root, 'dist/plugin') } });
+  const pnpm = pnpmSpawn(['test:e2e', '--', staged, ...process.argv.slice(2)]);
+  const run = spawnSync(pnpm.command, pnpm.args, { ...pnpm.options, cwd: host, stdio: 'inherit', env: { ...process.env, ZCC_BUNDLED_PLUGINS_DIR: overlay, SALESFORCE_PLUGIN_RUNTIME: join(root, 'dist/plugin') } });
+  if (run.error) console.error(spawnFailureMessage(run.error));
   process.exitCode = run.status ?? 1;
 } finally { rmSync(staged, { recursive: true, force: true }); }
