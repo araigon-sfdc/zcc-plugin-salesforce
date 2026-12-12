@@ -2,6 +2,8 @@ import { existsSync } from 'node:fs';
 import { basename, delimiter, dirname, join } from 'node:path';
 
 // Quote one argument for cmd.exe. Only used when no JS entry for pnpm can be found.
+// Limitation: cmd.exe cannot escape % inside quotes, so arguments containing % (for example
+// %VAR%) may still be expanded by the shell.
 export function quoteCmdArg(arg) {
   const text = String(arg);
   if (text !== '' && !/[\s"&|<>^%()!]/.test(text)) return text;
