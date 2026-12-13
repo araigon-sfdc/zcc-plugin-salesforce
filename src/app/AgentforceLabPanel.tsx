@@ -199,6 +199,7 @@ function AgentforceLabWorkspace(props: AgentforceLabPanelProps) {
       }
     } finally { locked.current = false; setBusy(Boolean(active.current?.execution && active.current.busy)); }
   }
+  // begin() is only reached from the Start / Run / Run again button, so that click approves the run itself (as in PreviewWorkbench).
   async function begin(test: boolean) {
     epoch.current++;
     if (context.error) throw new Error(context.error);
@@ -212,7 +213,7 @@ function AgentforceLabWorkspace(props: AgentforceLabPanelProps) {
     runDetails.current = { source: props.source, file: props.fileLabel, scenario: selectedScenario, contextVariables, contextPreset, ...(selectedScenario ? { name: presetName } : {}) };
     setRunSource(props.source);
     setStatus(engine === 'preview' ? 'Compiling draft in Salesforce…' : 'Preparing AI rehearsal…');
-    const started = await rpc<LabSnapshot>(test ? 'run' : 'start', { engine, model, source: props.source, orgAlias: props.orgAlias, ...(props.agentPath ? { path: props.agentPath } : {}), ...(contextVariables.length ? { contextVariables } : {}), ...(props.threadId ? { threadId: props.threadId } : {}), ...(selectedScenario ? { scenario: selectedScenario } : {}) });
+    const started = await rpc<LabSnapshot>(test ? 'run' : 'start', { engine, model, source: props.source, orgAlias: props.orgAlias, ...(props.agentPath ? { path: props.agentPath } : {}), ...(contextVariables.length ? { contextVariables } : {}), ...(props.threadId ? { threadId: props.threadId } : {}), ...(selectedScenario ? { scenario: selectedScenario } : {}), startedByUser: true });
     update(started);
     if (cancelled.current) { update(await rpc<LabSnapshot>('end', { id: started.id })); return; }
     context.markApplied(contextVariables, contextPreset);
