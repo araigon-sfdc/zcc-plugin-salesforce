@@ -19,6 +19,7 @@ import { STUDIO_RPC } from '../lib/studio-contract.js';
 import { suitePathForAgent } from '../lib/scenario-suites.js';
 import type { SalesforceSdk } from '../lib/sdk-contract.js';
 import type { SalesforceDeps, SalesforceRequest } from '../lib/types.js';
+import { memFsDeps, nativePath } from './test/posix-paths.js';
 
 const ORG_ID = '00Dxx0000000001';
 const BOT = '/proj/force-app/main/default/agents/MyBot.agent';
@@ -101,23 +102,18 @@ function fakeDeps(kind: 'sandbox' | 'production', state: FakeState) {
       return { status: 404, json: null, text: '' };
     },
     now: () => Date.now(),
-    exists: (path) => path in files || path in dirs,
-    stat: (path) => (path in dirs ? 'dir' : path in files ? 'file' : 'missing'),
-    readFile: (path) => files[path] ?? null,
-    readdir: (path) => dirs[path] ?? [],
-    realpath: (path) => path,
-    spawnContained: async () => ({ code: 0, stdout: '', stderr: '' }),
-    writeFile: (path, content) => { files[path] = content; }
+    ...memFsDeps(files, dirs),
+    spawnContained: async () => ({ code: 0, stdout: '', stderr: '' })
   };
   return { deps, files, dirs, sf, queries };
 }
 
 async function setup(kind: 'sandbox' | 'production' = 'sandbox', versions: Row[] = VERSIONS) {
   const state: FakeState = { versions };
-  const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+  const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: nativePath('/proj') }] });
   const fake = fakeDeps(kind, state);
   await createSalesforcePlugin(zcc, fake.deps);
-  harness.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+  harness.setSettings({ defaultOrg: 'dev', projectRoot: nativePath('/proj') });
   const call = (name: string, args: Record<string, unknown> = {}) => harness.callRpc(name, { path: PATH, ...args }) as Promise<any>;
   const prepare = async (args: Record<string, unknown>) => {
     const prepared = await call(RELEASE_RPC.prepare, args);

@@ -4,15 +4,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connectDxProject } from '../lib/project-connect.js';
 import type { SalesforceProjectContext } from '../lib/project-context.js';
+import { nativePath, posixKey } from './test/posix-paths.js';
+
+const ROOT = nativePath('/project');
 
 const context: SalesforceProjectContext = {
   projectId: 'p', projectName: 'Project', targetSource: 'project',
-  settings: { projectRoot: '/project', defaultOrg: '', apiVersion: '62.0', agentScriptDialect: 'agentforce' },
+  settings: { projectRoot: ROOT, defaultOrg: '', apiVersion: '62.0', agentScriptDialect: 'agentforce' },
 };
 function deps() {
   return {
     exists: (path: string) => path.endsWith('sfdx-project.json'),
-    realpath: (path: string) => path,
+    realpath: (path: string) => nativePath(path),
     execSf: vi.fn(async () => ({ code: 0, stdout: '{"status":0}', stderr: '' })),
   };
 }
@@ -20,7 +23,7 @@ describe('connectDxProject', () => {
   it('sets only the registered project’s CLI default', async () => {
     const d = deps();
     await connectDxProject(context, 'dev', d, ['dev']);
-    expect(d.execSf).toHaveBeenCalledWith(['config', 'set', 'target-org=dev', '--json'], { cwd: '/project', timeoutMs: 30_000 });
+    expect(d.execSf).toHaveBeenCalledWith(['config', 'set', 'target-org=dev', '--json'], { cwd: ROOT, timeoutMs: 30_000 });
   });
   it('accepts existing configuration confined to the project', async () => {
     const d = { ...deps(), exists: () => true };
@@ -39,7 +42,7 @@ describe('connectDxProject', () => {
     expect(d.execSf).not.toHaveBeenCalled();
   });
   it.each(['sfdx-project.json', '.sf', '.sf/config.json'])('rejects configuration escaping the project through %s', async path => {
-    const d = { ...deps(), exists: () => true, realpath: (value: string) => value === `/project/${path}` ? '/outside' : value };
+    const d = { ...deps(), exists: () => true, realpath: (value: string) => posixKey(value) === `/project/${path}` ? nativePath('/outside') : nativePath(value) };
     await expect(connectDxProject(context, 'dev', d, ['dev'])).rejects.toThrow('inside the project');
     expect(d.execSf).not.toHaveBeenCalled();
   });

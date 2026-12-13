@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { generatedProjectPath, parseGenerateInput } from '../lib/project-generate.js';
 
@@ -22,8 +23,8 @@ describe('parseGenerateInput', () => {
 
 describe('generatedProjectPath', () => {
   it('uses the requested child folder', () => {
-    expect(generatedProjectPath('/tmp/ws', 'Acme')).toBe('/tmp/ws/Acme');
-    expect(generatedProjectPath('/tmp/ws/', 'Acme')).toBe('/tmp/ws/Acme');
-    expect(generatedProjectPath('projects', 'Acme')).toBe('projects/Acme');
+    expect(generatedProjectPath('/tmp/ws', 'Acme')).toBe(join('/tmp/ws', 'Acme'));
+    expect(generatedProjectPath('/tmp/ws/', 'Acme')).toBe(join('/tmp/ws', 'Acme'));
+    expect(generatedProjectPath('projects', 'Acme')).toBe(join('projects', 'Acme'));
   });
 });

@@ -1,21 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { diagnoseLwc, findLwcComponent, inspectLwc, parseLwcInput, resolveJestBin, scanLwcComponents } from '../lib/lwc.js';
 import type { SalesforceDeps } from '../lib/types.js';
+import { memFsDeps, nativePath } from './test/posix-paths.js';
 
 function memFs(files: Record<string, string>, dirs: Record<string, string[]>): SalesforceDeps {
   return {
     execSf: async () => ({ code: 1, stdout: '', stderr: '' }),
     request: async () => ({ status: 500, json: null, text: '' }),
     now: () => 0,
-    exists: (path) => path in files || path in dirs,
-    stat: (path) => (path in dirs ? 'dir' : path in files ? 'file' : 'missing'),
-    readFile: (path) => files[path] ?? null,
-    readdir: (path) => dirs[path] ?? [],
-    realpath: (path) => path,
-    spawnContained: async () => ({ code: 0, stdout: 'ok', stderr: '' }),
-    writeFile: (path, content) => {
-      files[path] = content;
-    }
+    ...memFsDeps(files, dirs),
+    spawnContained: async () => ({ code: 0, stdout: 'ok', stderr: '' })
   };
 }
 
@@ -43,14 +37,14 @@ describe('lwc local lifecycle', () => {
         '/proj/force-app/main/default/lwc/hello': ['hello.js-meta.xml', 'hello.js', 'hello.html']
       }
     );
-    const components = scanLwcComponents('/proj', deps);
+    const components = scanLwcComponents(nativePath('/proj'), deps);
     expect(components).toHaveLength(1);
     expect(components[0]?.name).toBe('hello');
     expect(findLwcComponent(components, 'hello')?.hasJs).toBe(true);
     expect(findLwcComponent(components, undefined, 'lwc/hello')).toMatchObject({ name: 'hello' });
     expect(diagnoseLwc(components[0]!)).toEqual([]);
     expect(inspectLwc(components[0]!, deps).publicApi).toEqual([]);
-    expect(resolveJestBin('/proj', deps)).toBeNull();
+    expect(resolveJestBin(nativePath('/proj'), deps)).toBeNull();
     expect(findLwcComponent(components)).toBeNull();
     expect(
       diagnoseLwc({ name: 'Hello', dir: '/x', hasHtml: false, hasJs: false, hasCss: false, hasMeta: false })
