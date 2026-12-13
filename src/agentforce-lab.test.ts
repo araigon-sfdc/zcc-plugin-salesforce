@@ -165,6 +165,17 @@ describe('Agentforce lab', () => {
     expect(authorize).toHaveBeenLastCalledWith(expect.anything(), { engine: 'rehearsal', threadId: '', startedByUser: true });
     expect(bootstrap).toHaveBeenCalledOnce();
   });
+  it('passes the user-start flag through run() to authorize, and only when it is exactly true', async () => {
+    const { request, bootstrap, connect, args } = setup();
+    const authorize = vi.fn(async () => { throw new Error('stop'); });
+    const lab = new AgentforceLab({ connect, scope: () => 'project-a', authorize, transport: { request, bootstrap } });
+    await expect(lab.run({ ...args, startedByUser: true })).rejects.toThrow('stop');
+    expect(authorize).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ startedByUser: true }));
+    for (const value of ['true', 1, undefined]) {
+      await expect(lab.run({ ...args, startedByUser: value })).rejects.toThrow('stop');
+      expect(authorize).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ startedByUser: false }));
+    }
+  });
 });
 describe('scenario and verdict contracts', () => {
   it('rejects oversized/empty criteria, invalid turn limits and false green evidence', () => {
@@ -434,4 +445,22 @@ it('gives the judge explicit coverage and a rubric for short conversations witho
   expect(messages[1]!.content).not.toContain('FORGED SOURCE');
   expect(messages[1]!.content).not.toContain('forged');
   expect(JSON.parse(messages[1]!.content).transcript).toHaveLength(3); // Includes the greeting, which is not a reply.
+});
+it('names the failing call when the Models API rate limit is hit, and reports waits', async () => {
+  const h = setup();
+  const waits: Array<number | null> = [];
+  const started = await h.lab.start({ ...h.args, onWait: (seconds: number | null) => waits.push(seconds) });
+  const base = h.request.getMockImplementation()!;
+  h.request.mockImplementation(async (...args) => {
+    if (args[1].includes('/models/')) { (args[5] as ((s: number) => void) | undefined)?.(5); throw new Error('Salesforce Models API returned HTTP 429. Salesforce said: You have exceeded your rate limit. Retried 2 times after waiting.'); }
+    return base(...args);
+  });
+  await h.lab.send({ id: started.id, text: 'hi' });
+  await expect(h.lab.next({ id: started.id })).rejects.toThrow(/AI customer call hit the Salesforce Models API rate limit.*100,000 tokens per minute.*Wait 60 seconds.*sandbox or production/);
+  expect(waits).toEqual([5, null]);
+  h.request.mockImplementation(base);
+  const judged = await h.lab.start(h.args);
+  await h.lab.send({ id: judged.id, text: 'hi' });
+  h.request.mockImplementation(async (...args) => { if (args[1].includes('/models/')) throw new Error('Salesforce Models API returned HTTP 429.'); return base(...args); });
+  await expect(h.lab.evaluate({ id: judged.id })).rejects.toThrow('AI judge call hit');
 });

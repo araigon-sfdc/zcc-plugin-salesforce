@@ -3,10 +3,11 @@ import { createFakePluginHost } from '@zana-ai/zcc-plugin-sdk/testing';
 import { HUB_PROJECT_LIMIT, HUB_SCAN_LIMIT, listHubProjects } from '../lib/hub-projects.js';
 import { createSalesforcePlugin } from '../lib/plugin.js';
 import type { SalesforceDeps } from '../lib/types.js';
+import { posixKey } from './test/posix-paths.js';
 
 const fs = (dx: string[], missing: string[] = []) => ({
-  realpath: (path: string) => { if (missing.includes(path)) throw Error('ENOENT'); return path; },
-  exists: (path: string) => dx.some(root => path === `${root}/sfdx-project.json`),
+  realpath: (path: string) => { if (missing.includes(posixKey(path))) throw Error('ENOENT'); return path; },
+  exists: (path: string) => dx.some(root => posixKey(path) === `${root}/sfdx-project.json`),
 });
 const kv = (values: Record<string, unknown> = {}) => ({ get: async <T,>(key: string) => values[key] as T | undefined });
 

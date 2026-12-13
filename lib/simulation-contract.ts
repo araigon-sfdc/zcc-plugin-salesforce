@@ -56,6 +56,8 @@ export interface SimulationLane {
   turns: LabTurn[];
   verdict?: LabVerdict;
   error?: string;
+  /** Shown while the lane waits for the Models API rate limit to reset; cleared afterwards. */
+  note?: string;
   /** Lab session id while the lane runs; ended when it finishes. */
   sessionId?: string;
   startedAt?: number;

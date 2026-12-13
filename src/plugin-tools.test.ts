@@ -7,6 +7,10 @@ import { compactError } from '../lib/dx-project.js';
 import { AGENT_SCRIPT_EXAMPLES } from '../lib/agent-script-model.js';
 import { STUDIO_CHANGED_CHANNEL } from '../lib/studio-contract.js';
 import type { SalesforceDeps, SalesforceRequest } from '../lib/types.js';
+import { join } from 'node:path';
+import { memFsDeps, nativePath, posixKey } from './test/posix-paths.js';
+
+const PROJ = nativePath('/proj');
 
 function orgDisplay(kind: 'sandbox' | 'production' = 'sandbox') {
   return JSON.stringify({
@@ -140,19 +144,12 @@ function mockDeps(options?: {
       return { status: 200, json: { totalSize: 1, records: [{ Id: '001' }] }, text: '{}' };
     },
     now: () => Date.now(),
-    exists: (path) => path in files || path in dirs,
-    stat: (path) => (path in dirs ? 'dir' : path in files ? 'file' : 'missing'),
-    readFile: (path) => files[path] ?? null,
-    readdir: (path) => dirs[path] ?? [],
-    realpath: (path) => path,
+    ...memFsDeps(files, dirs),
     spawnContained: async (bin) => {
       if (bin.includes('agent-script') || bin.includes('agentscript')) {
         return { code: options?.agentCompileCode ?? 0, stdout: 'compiled', stderr: options?.agentCompileCode ? 'syntax' : '' };
       }
       return { code: options?.jestCode ?? 0, stdout: 'PASS', stderr: '' };
-    },
-    writeFile: (path, content) => {
-      files[path] = content;
     }
   };
 }
@@ -163,9 +160,9 @@ describe('salesforce family tools', () => {
   it('discovers preview context through confined source reads and carries typed RPC values to the CLI', async () => {
     const base = mockDeps();
     const execSf = vi.fn(base.execSf);
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc, { ...base, execSf });
-    harness.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     await expect(harness.callRpc('agentPreview.context', { source: 'variables:\n  sessionId: linked string\n    source: @MessagingSession.Id' })).resolves.toMatchObject({ ok: true, fields: [{ name: '$Context.sessionId', type: 'Text' }] });
     await expect(harness.callRpc('agentPreview.context', { path: 'force-app/main/default/agents/MyBot.agent' })).resolves.toMatchObject({ ok: true, fields: [] });
     await expect(harness.callRpc('agentPreview.context', { path: '/etc/passwd' })).resolves.toMatchObject({ ok: false });
@@ -178,14 +175,14 @@ describe('salesforce family tools', () => {
   it('lists CLI orgs once across status, org and setting reads until Refresh asks again', async () => {
     const base = mockDeps();
     let lists = 0;
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc, { ...base, execSf: async (args, opts) => {
       if (args[0] === 'org' && args[1] === 'list' && args[2] === '--json') lists += 1;
       return base.execSf(args, opts);
     } });
-    harness.setSettings({ defaultOrg: '', projectRoot: '/proj' });
+    harness.setSettings({ defaultOrg: '', projectRoot: PROJ });
     await Promise.all([harness.callRpc('status'), harness.callRpc('orgs'), harness.callRpc('orgs', { projectId: 'p1' })]);
-    harness.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     await expect(harness.callRpc('orgs')).resolves.toMatchObject({ ok: true, selectedAlias: 'dev' });
     expect(lists).toBe(1);
     await expect(harness.callRpc('orgs', { refresh: true })).resolves.toMatchObject({ ok: true, orgs: [expect.objectContaining({ alias: 'dev' })] });
@@ -197,9 +194,9 @@ describe('salesforce family tools', () => {
   });
 
   it('exposes doctor/status/org RPC and CLI help', async () => {
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc, mockDeps());
-    harness.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const doctor = await harness.callRpc('doctor');
     expect(doctor).toMatchObject({ cliOk: true });
     const status = await harness.callRpc('status');
@@ -266,7 +263,7 @@ describe('salesforce family tools', () => {
     harness.setSettings({ defaultOrg: 'dev', projectRoot: '' });
     const lintMissing = await harness.cli!.run(['lint'], { pluginId: 'salesforce', argv: ['lint'] });
     expect(lintMissing.exitCode).toBe(1);
-    harness.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const unknown = await harness.cli!.run(['nope'], { pluginId: 'salesforce', argv: ['nope'] });
     expect(unknown.exitCode).toBe(2);
     const soql = harness.agentTools.find((row) => row.name === 'sf_soql')!;
@@ -298,7 +295,7 @@ describe('salesforce family tools', () => {
   });
 
   it('searches, describes, and validates SOQL', async () => {
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc, mockDeps());
     harness.setSettings({ defaultOrg: 'dev' });
     const soql = harness.agentTools.find((row) => row.name === 'sf_soql')!;
@@ -316,7 +313,7 @@ describe('salesforce family tools', () => {
   });
 
   it('validates a bare COUNT() as running without an added LIMIT', async () => {
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc, mockDeps());
     harness.setSettings({ defaultOrg: 'dev' });
     const soql = harness.agentTools.find((row) => row.name === 'sf_soql')!;
@@ -343,7 +340,7 @@ describe('salesforce family tools', () => {
       if (q === 'SELECT Id FROM Account LIMIT 5') return { status: 200, json: { totalSize: 1, done: true, records: [{ Id: '001' }] }, text: '{}' };
       return { status: 200, json: q === 'SELECT COUNT() FROM Contact' ? { done: true, records: [] } : { totalSize: 1234, done: true, records: [] }, text: '{}' };
     };
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc, mockDeps({ rest }));
     harness.setSettings({ defaultOrg: 'dev' });
     const soql = harness.agentTools.find((row) => row.name === 'sf_soql')!;
@@ -367,7 +364,7 @@ describe('salesforce family tools', () => {
   });
 
   it('includes exact sObjects in a large org and honors schema search limits', async () => {
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     const sobjects = [...Array.from({ length: 30 }, (_, i) => ({ name: `ns__Account_${i}__c` })), { name: 'Account', label: 'Account' }];
     await createSalesforcePlugin(zcc, mockDeps({ rest: () => ({ status: 200, json: { sobjects }, text: '{}' }) }));
     harness.setSettings({ defaultOrg: 'dev' });
@@ -378,9 +375,9 @@ describe('salesforce family tools', () => {
   });
 
   it('diagnoses Apex, runs targeted tests, and fetches logs on a sandbox', async () => {
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc, mockDeps());
-    harness.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const apex = harness.agentTools.find((row) => row.name === 'sf_apex')!;
     await expect(
       apex.execute({ action: 'diagnose', path: 'force-app/main/default/classes/Widget.cls' }, ctx)
@@ -390,9 +387,9 @@ describe('salesforce family tools', () => {
   });
 
   it('scans, inspects, diagnoses, and jests local LWCs', async () => {
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc, mockDeps());
-    harness.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const lwc = harness.agentTools.find((row) => row.name === 'sf_lwc')!;
     await expect(lwc.execute({ action: 'scan' }, ctx)).resolves.toMatchObject({ ok: true });
     await expect(lwc.execute({ action: 'inspect', component: 'hello' }, ctx)).resolves.toMatchObject({ ok: true });
@@ -401,11 +398,11 @@ describe('salesforce family tools', () => {
   });
 
   it('refuses LWC work without a DX project and reports jest failures', async () => {
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc, mockDeps({ jestCode: 1 }));
     const lwc = harness.agentTools.find((row) => row.name === 'sf_lwc')!;
     await expect(lwc.execute({ action: 'scan' }, { ...ctx, projectId: '' })).resolves.toMatchObject({ code: 'not_configured' });
-    harness.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     await expect(lwc.execute({ action: 'test.jest', component: 'hello' }, ctx)).resolves.toMatchObject({
       ok: false,
       code: 'jest_failed'
@@ -413,14 +410,14 @@ describe('salesforce family tools', () => {
   });
 
   it('surfaces org RPC/CLI failures and Apex/LWC input errors', async () => {
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(
       zcc,
       mockDeps({
         rest: () => ({ status: 400, json: [{ errorCode: 'INVALID_FIELD', message: 'nope' }], text: '' })
       })
     );
-    harness.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const org = await harness.callRpc('org');
     expect(org).toMatchObject({ ok: true });
     const soql = harness.agentTools.find((row) => row.name === 'sf_soql')!;
@@ -440,7 +437,7 @@ describe('salesforce family tools', () => {
   });
 
   it('reads production without confirmation and confirms SOQL export', async () => {
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc, mockDeps({ kind: 'production' }));
     harness.setSettings({ defaultOrg: 'dev' });
     const soql = harness.agentTools.find((row) => row.name === 'sf_soql')!;
@@ -449,7 +446,7 @@ describe('salesforce family tools', () => {
     await expect(soql.execute({ action: 'query.run', query: 'SELECT Id FROM Account' }, ctx)).resolves.toMatchObject({ ok: true });
     expect(confirmation).not.toHaveBeenCalled();
 
-    const { zcc: zcc2, harness: harness2 } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc: zcc2, harness: harness2 } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc2, mockDeps());
     harness2.setSettings({ defaultOrg: 'dev' });
     const soql2 = harness2.agentTools.find((row) => row.name === 'sf_soql')!;
@@ -458,7 +455,7 @@ describe('salesforce family tools', () => {
     harness2.cancelInteraction();
     await expect(exported).resolves.toMatchObject({ code: 'refused' });
 
-    const { zcc: zcc3, harness: harness3 } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc: zcc3, harness: harness3 } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc3, mockDeps({ kind: 'production' }));
     harness3.setSettings({ defaultOrg: 'dev' });
     const soql3 = harness3.agentTools.find((row) => row.name === 'sf_soql')!;
@@ -469,7 +466,7 @@ describe('salesforce family tools', () => {
   });
 
   it('serves production browsing and agent reads without a thread', async () => {
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc, mockDeps({ kind: 'production' }));
     harness.setSettings({ defaultOrg: 'dev' });
     const scope = { projectId: 'p1' };
@@ -489,7 +486,7 @@ describe('salesforce family tools', () => {
   });
 
   it('fails closed when requestInput throws and when the CLI org lookup fails', async () => {
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc, mockDeps({ kind: 'production' }));
     harness.setSettings({ defaultOrg: 'dev' });
     zcc.ui.requestInput = async () => {
@@ -500,7 +497,7 @@ describe('salesforce family tools', () => {
       soql.execute({ action: 'query.export', query: 'SELECT Id FROM Account LIMIT 1' }, ctx)
     ).resolves.toMatchObject({ ok: false, code: 'refused' });
 
-    const { zcc: zcc2, harness: harness2 } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc: zcc2, harness: harness2 } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(
       zcc2,
       mockDeps({
@@ -520,7 +517,7 @@ describe('salesforce family tools', () => {
       ...mockDeps(),
       execSf: async () => ({ code: 127, stdout: '', stderr: '' })
     };
-    const { zcc: zcc3, harness: harness3 } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc: zcc3, harness: harness3 } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc3, missingCli);
     harness3.setSettings({ defaultOrg: 'dev' });
     await expect(harness3.callRpc('org')).resolves.toMatchObject({ ok: false, code: 'cli_missing' });
@@ -531,25 +528,25 @@ describe('salesforce family tools', () => {
   });
 
   it('refuses Apex paths outside the project and missing LWC Jest', async () => {
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc, mockDeps());
     const apex = harness.agentTools.find((row) => row.name === 'sf_apex')!;
     await expect(
       apex.execute({ action: 'diagnose', path: 'force-app/main/default/classes/Widget.cls' }, { ...ctx, projectId: '' })
     ).resolves.toMatchObject({ code: 'not_configured' });
-    harness.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     await expect(apex.execute({ action: 'diagnose', path: 'nope.cls' }, ctx)).resolves.toMatchObject({
       code: 'path_refused'
     });
 
     const noJest: SalesforceDeps = {
       ...mockDeps(),
-      stat: (path) => (path.includes('node_modules/.bin') ? 'missing' : mockDeps().stat(path)),
-      exists: (path) => (path.includes('node_modules/.bin') ? false : mockDeps().exists(path))
+      stat: (path) => (posixKey(path).includes('node_modules/.bin') ? 'missing' : mockDeps().stat(path)),
+      exists: (path) => (posixKey(path).includes('node_modules/.bin') ? false : mockDeps().exists(path))
     };
-    const { zcc: zcc2, harness: harness2 } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc: zcc2, harness: harness2 } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc2, noJest);
-    harness2.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness2.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const lwc = harness2.agentTools.find((row) => row.name === 'sf_lwc')!;
     await expect(lwc.execute({ action: 'test.jest', component: 'hello' }, ctx)).resolves.toMatchObject({
       code: 'jest_missing'
@@ -560,7 +557,7 @@ describe('salesforce family tools', () => {
   });
 
   it('persists Apex compile errors and empty log lists', async () => {
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(
       zcc,
       mockDeps({
@@ -591,7 +588,7 @@ describe('salesforce family tools', () => {
     await expect(apex.execute({ action: 'test.run', className: 'Missing' }, ctx)).resolves.toMatchObject({
       code: 'api_error'
     });
-    const { zcc: zcc2, harness: harness2 } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc: zcc2, harness: harness2 } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc2, {
       ...mockDeps(),
       execSf: async () => {
@@ -605,11 +602,11 @@ describe('salesforce family tools', () => {
   });
 
   it('inspects confined Agent Script bundles and compiles via CLI fallback', async () => {
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc, mockDeps());
     const agent = harness.agentTools.find((row) => row.name === 'sf_agent')!;
     await expect(agent.execute({ action: 'inspect' }, { ...ctx, projectId: '' })).resolves.toMatchObject({ code: 'not_configured' });
-    harness.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     await expect(agent.execute({ action: 'inspect' }, ctx)).resolves.toMatchObject({
       ok: true,
       summary: expect.stringMatching(/1 Agentforce/)
@@ -646,7 +643,7 @@ describe('salesforce family tools', () => {
       summary: expect.stringMatching(/cli/)
     });
     await expect(agent.execute({ action: 'compile', apiName: 'MyBot' }, ctx)).resolves.toMatchObject({ ok: true });
-    harness.setSettings({ defaultOrg: '', projectRoot: '/proj' });
+    harness.setSettings({ defaultOrg: '', projectRoot: PROJ });
     // A listed org without an explicit default is not an implicit target.
     await expect(agent.execute({ action: 'compile', apiName: 'MyBot' }, ctx)).resolves.toMatchObject({ ok: false, code: 'not_configured' });
     await expect(agent.execute({ action: 'nope' }, ctx)).resolves.toMatchObject({ code: 'invalid_input' });
@@ -663,9 +660,9 @@ describe('salesforce family tools', () => {
         return base.execSf(args);
       }
     };
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc, deps);
-    harness.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const agent = harness.agentTools.find((row) => row.name === 'sf_agent')!;
     await expect(agent.execute({ action: 'compile', apiName: 'MyBot' }, ctx)).resolves.toMatchObject({
       code: 'compiler_missing'
@@ -673,19 +670,19 @@ describe('salesforce family tools', () => {
   });
 
   it('compiles with the official library and surfaces compiler failures', async () => {
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(
       zcc,
       mockDeps({ extraFiles: { '/proj/node_modules/.bin/agent-script': '#!/usr/bin/env node' } })
     );
-    harness.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const agent = harness.agentTools.find((row) => row.name === 'sf_agent')!;
     await expect(agent.execute({ action: 'compile', apiName: 'MyBot' }, ctx)).resolves.toMatchObject({
       ok: true,
       summary: expect.stringMatching(/library/)
     });
 
-    const { zcc: zcc2, harness: harness2 } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc: zcc2, harness: harness2 } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(
       zcc2,
       mockDeps({
@@ -693,7 +690,7 @@ describe('salesforce family tools', () => {
         agentCompileCode: 1
       })
     );
-    harness2.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness2.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const agent2 = harness2.agentTools.find((row) => row.name === 'sf_agent')!;
     await expect(agent2.execute({ action: 'compile', path: 'force-app/main/default/agents/MyBot.agent' }, ctx)).resolves.toMatchObject({
       code: 'compile_failed'
@@ -710,9 +707,9 @@ describe('salesforce family tools', () => {
         return base.execSf(args, opts);
       }
     };
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc, deps);
-    harness.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const agent = harness.agentTools.find((row) => row.name === 'sf_agent')!;
     await expect(agent.execute({ action: 'preview.start', apiName: 'MyBot' }, ctx)).resolves.toMatchObject({
       ok: true,
@@ -722,7 +719,7 @@ describe('salesforce family tools', () => {
     expect(calls.find((row) => row.args[1] === 'preview' && row.args[2] === 'start')?.args).toEqual(
       expect.arrayContaining(['--authoring-bundle', 'MyBot', '--simulate-actions'])
     );
-    expect(calls.find((row) => row.args[1] === 'preview')?.cwd).toBe('/proj');
+    expect(calls.find((row) => row.args[1] === 'preview')?.cwd).toBe(PROJ);
     expect(calls.find((row) => row.args[1] === 'preview')?.timeoutMs).toBe(120_000);
     await expect(
       agent.execute({ action: 'preview.send', sessionId: 'sess-1', utterance: 'hi', apiName: 'MyBot' }, ctx)
@@ -743,17 +740,17 @@ describe('salesforce family tools', () => {
         return base.request(org, req);
       }
     };
-    const { zcc: zccEval, harness: harnessEval } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc: zccEval, harness: harnessEval } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zccEval, evalDeps);
-    harnessEval.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harnessEval.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const agentEval = harnessEval.agentTools.find((row) => row.name === 'sf_agent')!;
     await expect(
       agentEval.execute({ action: 'eval.run', specPath: 'evals/spec.json', botVersionId: 'bv-1' }, ctx)
     ).resolves.toMatchObject({ ok: true, summary: expect.stringMatching(/passed/) });
     expect(restHits.some((path) => path.includes('einstein'))).toBe(false);
     expect(evalCalls.find((row) => row.args.includes('run-eval'))).toMatchObject({
-      cwd: '/proj',
-      args: expect.arrayContaining(['agent', 'test', 'run-eval', '--spec', '/proj/evals/spec.json'])
+      cwd: PROJ,
+      args: expect.arrayContaining(['agent', 'test', 'run-eval', '--spec', join(PROJ, 'evals', 'spec.json')])
     });
     // A YAML spec in the sf agent test format counts its own cases, so the run reports n/n of the spec.
     await expect(agentEval.execute({ action: 'eval.run', specPath: 'evals/spec.yaml' }, ctx)).resolves.toMatchObject({
@@ -768,18 +765,18 @@ describe('salesforce family tools', () => {
   });
 
   it('requires confirmation for preview on production and always for publish', async () => {
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc, mockDeps({ kind: 'production' }));
-    harness.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const agent = harness.agentTools.find((row) => row.name === 'sf_agent')!;
     const preview = agent.execute({ action: 'preview.start', apiName: 'MyBot' }, ctx);
     await new Promise((resolve) => setTimeout(resolve, 0));
     harness.submitInteraction({ approved: true });
     await expect(preview).resolves.toMatchObject({ ok: true });
 
-    const { zcc: zcc2, harness: harness2 } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc: zcc2, harness: harness2 } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc2, mockDeps());
-    harness2.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness2.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const agent2 = harness2.agentTools.find((row) => row.name === 'sf_agent')!;
     const published = agent2.execute({ action: 'lifecycle.publish', apiName: 'MyBot' }, ctx);
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -802,9 +799,9 @@ describe('salesforce family tools', () => {
         return base.execSf(args, opts);
       }
     };
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc, deps);
-    harness.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     await expect(
       harness.callRpc('agentPreview.start', {
         threadId: 'thr-1',
@@ -848,9 +845,9 @@ describe('salesforce family tools', () => {
   });
 
   it('gates activate on eval evidence and still confirms untested intent', async () => {
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc, mockDeps());
-    harness.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const agent = harness.agentTools.find((row) => row.name === 'sf_agent')!;
     await expect(
       agent.execute({ action: 'lifecycle.activate', apiName: 'MyBot', botVersionId: 'bv-1' }, ctx)
@@ -864,9 +861,9 @@ describe('salesforce family tools', () => {
     harness.submitInteraction({ approved: true });
     await expect(activate).resolves.toMatchObject({ ok: true });
 
-    const { zcc: zcc2, harness: harness2 } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc: zcc2, harness: harness2 } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc2, mockDeps());
-    harness2.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness2.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const agent2 = harness2.agentTools.find((row) => row.name === 'sf_agent')!;
     const untested = agent2.execute(
       { action: 'lifecycle.activate', apiName: 'MyBot', botVersionId: 'bv-9', allow_untested: true },
@@ -909,9 +906,9 @@ describe('salesforce family tools', () => {
       }
     });
     deps.sleep = async () => undefined;
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc, deps);
-    harness.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const agent = harness.agentTools.find((row) => row.name === 'sf_agent')!;
     await expect(
       agent.execute({ action: 'eval.run', aiEvaluationDefinitionName: 'My_Eval', botVersionId: 'bv-1' }, ctx)
@@ -925,7 +922,7 @@ describe('salesforce family tools', () => {
     expect(polls).toBe(2);
 
     await harness.reload((api) => createSalesforcePlugin(api, deps));
-    harness.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const agentReloaded = [...harness.agentTools].reverse().find((row) => row.name === 'sf_agent')!;
     const activate = agentReloaded.execute(
       { action: 'lifecycle.activate', apiName: 'MyBot', botVersionId: 'bv-1' },
@@ -946,9 +943,9 @@ describe('salesforce family tools', () => {
         return base.execSf(args, opts);
       }
     };
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc, deps);
-    harness.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const agent = harness.agentTools.find((row) => row.name === 'sf_agent')!;
     const published = agent.execute({ action: 'preview.start', apiName: 'PublishedBot' }, ctx);
     await new Promise(resolve => setTimeout(resolve, 0));
@@ -966,7 +963,7 @@ describe('salesforce family tools', () => {
   });
 
   it('surfaces Connect eval poll failures and published preview identity errors', async () => {
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(
       zcc,
       mockDeps({
@@ -995,7 +992,7 @@ describe('salesforce family tools', () => {
         return { status: 200, json: { records: [] }, text: '{}' };
       }
     });
-    const { zcc: zccP, harness: harnessP } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc: zccP, harness: harnessP } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zccP, pollFail);
     harnessP.setSettings({ defaultOrg: 'dev' });
     const agentP = harnessP.agentTools.find((row) => row.name === 'sf_agent')!;
@@ -1015,7 +1012,7 @@ describe('salesforce family tools', () => {
       }
     });
     stuck.sleep = async () => undefined;
-    const { zcc: zccT, harness: harnessT } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc: zccT, harness: harnessT } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zccT, stuck);
     harnessT.setSettings({ defaultOrg: 'dev' });
     const agentT = harnessT.agentTools.find((row) => row.name === 'sf_agent')!;
@@ -1023,9 +1020,9 @@ describe('salesforce family tools', () => {
       agentT.execute({ action: 'eval.run', aiEvaluationDefinitionName: 'My_Eval' }, ctx)
     ).resolves.toMatchObject({ code: 'eval_timeout' });
 
-    const { zcc: zccS, harness: harnessS } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc: zccS, harness: harnessS } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zccS, mockDeps());
-    harnessS.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harnessS.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const agentS = harnessS.agentTools.find((row) => row.name === 'sf_agent')!;
     await expect(
       agentS.execute({ action: 'preview.send', sessionId: 'sess-1', utterance: 'hi', published: true }, ctx)
@@ -1043,9 +1040,9 @@ describe('salesforce family tools', () => {
         return base.execSf(args);
       }
     };
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc, compileFail);
-    harness.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const agent = harness.agentTools.find((row) => row.name === 'sf_agent')!;
     await expect(agent.execute({ action: 'compile', apiName: 'MyBot' }, ctx)).resolves.toMatchObject({
       code: 'compile_failed'
@@ -1066,9 +1063,9 @@ describe('salesforce family tools', () => {
         return base.execSf(args, opts);
       }
     };
-    const { zcc: zccSpec, harness: harnessSpec } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc: zccSpec, harness: harnessSpec } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zccSpec, evalCliFail);
-    harnessSpec.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harnessSpec.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const agentSpec = harnessSpec.agentTools.find((row) => row.name === 'sf_agent')!;
     await expect(agentSpec.execute({ action: 'eval.run', specPath: 'evals/spec.json' }, ctx)).resolves.toMatchObject({
       code: 'eval_failed'
@@ -1081,9 +1078,9 @@ describe('salesforce family tools', () => {
         return base.execSf(args);
       }
     };
-    const { zcc: zccT, harness: harnessT } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc: zccT, harness: harnessT } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zccT, thrown);
-    harnessT.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harnessT.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const agentT = harnessT.agentTools.find((row) => row.name === 'sf_agent')!;
     await expect(agentT.execute({ action: 'compile', apiName: 'MyBot' }, ctx)).resolves.toMatchObject({ code: 'failed' });
 
@@ -1096,15 +1093,15 @@ describe('salesforce family tools', () => {
         return base.execSf(args);
       }
     };
-    const { zcc: zccP, harness: harnessP } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc: zccP, harness: harnessP } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zccP, previewFail);
-    harnessP.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harnessP.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const agentP = harnessP.agentTools.find((row) => row.name === 'sf_agent')!;
     await expect(agentP.execute({ action: 'preview.start', apiName: 'MyBot' }, ctx)).resolves.toMatchObject({
       code: 'preview_failed'
     });
 
-    const { zcc: zccE, harness: harnessE } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc: zccE, harness: harnessE } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(
       zccE,
       mockDeps({
@@ -1114,20 +1111,20 @@ describe('salesforce family tools', () => {
         }
       })
     );
-    harnessE.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harnessE.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const agentE = harnessE.agentTools.find((row) => row.name === 'sf_agent')!;
     await expect(
       agentE.execute({ action: 'eval.run', aiEvaluationDefinitionName: 'My_Eval' }, ctx)
     ).resolves.toMatchObject({ code: 'api_error' });
 
-    const { zcc: zccL, harness: harnessL } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc: zccL, harness: harnessL } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(
       zccL,
       mockDeps({
         rest: () => ({ status: 400, json: { message: 'query failed' }, text: '' })
       })
     );
-    harnessL.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harnessL.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const agentL = harnessL.agentTools.find((row) => row.name === 'sf_agent')!;
     await expect(agentL.execute({ action: 'lifecycle.list' }, ctx)).resolves.toMatchObject({ code: 'api_error' });
 
@@ -1140,9 +1137,9 @@ describe('salesforce family tools', () => {
         return base.execSf(args);
       }
     };
-    const { zcc: zccPub, harness: harnessPub } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc: zccPub, harness: harnessPub } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zccPub, publishFail);
-    harnessPub.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harnessPub.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const agentPub = harnessPub.agentTools.find((row) => row.name === 'sf_agent')!;
     const pendingPub = agentPub.execute({ action: 'lifecycle.publish', apiName: 'MyBot' }, ctx);
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1161,9 +1158,9 @@ describe('salesforce family tools', () => {
         return base.execSf(args);
       }
     };
-    const { zcc: zccA, harness: harnessA } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc: zccA, harness: harnessA } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zccA, activateFail);
-    harnessA.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harnessA.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const agentA = harnessA.agentTools.find((row) => row.name === 'sf_agent')!;
     await expect(
       agentA.execute({ action: 'eval.run', specPath: 'evals/spec.json', botVersionId: 'bv-1' }, ctx)
@@ -1180,17 +1177,17 @@ describe('salesforce family tools', () => {
         return base.execSf(args);
       }
     };
-    const { zcc: zccV, harness: harnessV } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc: zccV, harness: harnessV } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zccV, vanished);
-    harnessV.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harnessV.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const agentV = harnessV.agentTools.find((row) => row.name === 'sf_agent')!;
     await expect(agentV.execute({ action: 'compile', apiName: 'MyBot' }, ctx)).resolves.toMatchObject({
       code: 'compiler_missing'
     });
 
-    const { zcc: zccProd, harness: harnessProd } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc: zccProd, harness: harnessProd } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zccProd, mockDeps({ kind: 'production' }));
-    harnessProd.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harnessProd.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const agentProd = harnessProd.agentTools.find((row) => row.name === 'sf_agent')!;
     const evalPending = agentProd.execute({ action: 'eval.run', specPath: 'evals/spec.json' }, ctx);
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1207,9 +1204,9 @@ describe('sf_agent lifecycle.deactivate', () => {
     const calls: string[][] = [];
     const base = mockDeps();
     const deps: SalesforceDeps = { ...base, execSf: async (args, opts) => { calls.push(args); return base.execSf(args, opts); } };
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: '/proj' }] });
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p1', name: 'DX', path: PROJ }] });
     await createSalesforcePlugin(zcc, deps);
-    harness.setSettings({ defaultOrg: 'dev', projectRoot: '/proj' });
+    harness.setSettings({ defaultOrg: 'dev', projectRoot: PROJ });
     const agent = harness.agentTools.find((row) => row.name === 'sf_agent')!;
     const deactivations = () => calls.filter((args) => args[0] === 'agent' && args[1] === 'deactivate');
     await expect(agent.execute({ action: 'lifecycle.deactivate' }, ctx)).resolves.toMatchObject({ code: 'invalid_input', error: expect.stringContaining('apiName') });
