@@ -70,6 +70,7 @@ export function improvePrompt(batch: SimulationBatch): string {
 function laneFooter(lane: SimulationLane): { text: string; bad: boolean } {
   if (lane.error) return { text: lane.error, bad: true };
   if (lane.verdict) return { text: lane.verdict.reason, bad: lane.verdict.outcome !== 'pass' };
+  if (lane.status === 'running' && lane.note) return { text: lane.note, bad: false };
   if (lane.status === 'running') return { text: `Turn ${lane.turns.filter(turn => turn.role === 'user').length} of ${lane.scenario.maxTurns}`, bad: false };
   return { text: lane.status === 'stopped' ? 'Stopped before it finished.' : 'Waiting for a free slot.', bad: false };
 }
