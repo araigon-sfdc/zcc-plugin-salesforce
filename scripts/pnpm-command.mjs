@@ -12,7 +12,7 @@ export function quoteCmdArg(arg) {
 
 function pnpmEntryFromEnv(env) {
   const entry = env.npm_execpath;
-  return entry && /^pnpm(?:\.[cm]?js)?$/i.test(basename(entry)) ? entry : undefined;
+  return entry && /^pnpm(?:\.[cm]?js)?$/i.test(basename(entry.replaceAll('\\', '/'))) ? entry : undefined;
 }
 
 // On Windows `pnpm` is a `pnpm.cmd` shim, which cannot be spawned without a shell.
