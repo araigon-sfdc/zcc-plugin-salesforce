@@ -126,7 +126,8 @@ describe('agent files confinement', () => {
     const options = { allowNonDx: true };
     const result = createAgentFile(root, 'New.agent', 'new source', deps, options);
     expect(result).toEqual({ path: 'New.agent', sha256: sha256Hex('new source') });
-    expect(statSync(join(root, 'New.agent')).mode & 0o777).toBe(0o600);
+    // Windows ignores POSIX file modes, so only check them elsewhere.
+    if (process.platform !== 'win32') expect(statSync(join(root, 'New.agent')).mode & 0o777).toBe(0o600);
     expect(() => createAgentFile(root, 'New.agent', 'overwrite', deps, options)).toThrow('already exists');
     symlinkSync(join(root, 'New.agent'), join(root, 'Link.agent'));
     expect(() => createAgentFile(root, 'Link.agent', 'overwrite', deps, options)).toThrow('already exists');

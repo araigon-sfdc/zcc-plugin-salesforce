@@ -22,7 +22,8 @@ describe('node filesystem deps', () => {
       expect(deps.realpath(file)).toContain('sfdx-project.json');
       deps.writeFile(join(dir, 'Bot.agent'), 'agent');
       expect(deps.readFile(join(dir, 'Bot.agent'))).toBe('agent');
-      expect(statSync(join(dir, 'Bot.agent')).mode & 0o777).toBe(0o600);
+      // Windows ignores POSIX file modes, so only check them elsewhere.
+      if (process.platform !== 'win32') expect(statSync(join(dir, 'Bot.agent')).mode & 0o777).toBe(0o600);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
