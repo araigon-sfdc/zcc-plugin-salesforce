@@ -2,6 +2,8 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, symli
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { stageSpecSource } from './stage-spec.mjs';
+import { pnpmSpawn, spawnFailureMessage } from './pnpm-command.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const host = process.env.ZCC_HOST_REPO && resolve(process.env.ZCC_HOST_REPO);
 if (!host || !existsSync(join(host, 'e2e/fixtures/app.ts'))) throw Error('Set ZCC_HOST_REPO to a Zana checkout for built Electron integration tests.');
@@ -50,20 +52,11 @@ export const test = base.extend({ app: async ({ app, home, launchEnv }, use) => 
   symlinkSync(join(root, 'dist/plugin'), join(overlay, 'salesforce'), 'junction');
   for (const name of readdirSync(join(root, 'e2e')).filter(name => name.endsWith('.spec.ts'))) {
     let source = readFileSync(join(root, 'e2e', name), 'utf8');
-    source = source.replaceAll("'./fixtures/salesforce-navigation.js'", "'" + join(root, "e2e/fixtures/salesforce-navigation.ts") + "'");
-    source = source.replaceAll("'./fixtures/picklist.js'", "'" + join(root, "e2e/fixtures/picklist.ts") + "'");
-    source = source.replaceAll("'./fixtures/app.js'", "'./app.js'").replaceAll('"./fixtures/app.js"', '"./app.js"');
-    source = source.replaceAll("'./fixtures/", "'" + join(host, 'e2e/fixtures/')).replaceAll('"./fixtures/', '"' + join(host, 'e2e/fixtures/'));
-    source = source.replaceAll("'./sdk/", "'" + join(host, 'e2e/sdk/')).replaceAll('"./sdk/', '"' + join(host, 'e2e/sdk/'));
-    source = source.replaceAll("'../plugins/salesforce/", "'" + root).replaceAll("'../packages/", "'" + join(host, 'packages/'));
-    source = source.replaceAll("join(root, 'plugins/salesforce'", "join(" + JSON.stringify(root) + "").replaceAll("join(root, 'plugins/salesforce/package.json')", "join(" + JSON.stringify(root) + ", 'package.json')");
-    source = source.replaceAll("join(source, 'plugins/salesforce')", JSON.stringify(root));
-    // Fixture servers import plugin modules by subpath, e.g. join(root, 'plugins/salesforce/lib/plugin.ts').
-    source = source.replaceAll("join(root, 'plugins/salesforce/", "join(" + JSON.stringify(root) + ", '");
-    source = source.replaceAll("join(root, 'packages/", "join(" + JSON.stringify(host) + ", 'packages/");
-    source = source.replace(/window\.cc\.extensions\.install\(\{\s*kind:\s*['"]bundled['"],\s*id:\s*['"]salesforce['"]\s*\}\)/g, "Promise.resolve({ ok: true })");
+    source = stageSpecSource(source, root, host);
     writeFileSync(join(staged, name), source);
   }
-  const run = spawnSync('pnpm', ['test:e2e', '--', staged, ...process.argv.slice(2)], { cwd: host, stdio: 'inherit', env: { ...process.env, ZCC_BUNDLED_PLUGINS_DIR: overlay, SALESFORCE_PLUGIN_RUNTIME: join(root, 'dist/plugin') } });
+  const pnpm = pnpmSpawn(['test:e2e', '--', staged, ...process.argv.slice(2)]);
+  const run = spawnSync(pnpm.command, pnpm.args, { ...pnpm.options, cwd: host, stdio: 'inherit', env: { ...process.env, ZCC_BUNDLED_PLUGINS_DIR: overlay, SALESFORCE_PLUGIN_RUNTIME: join(root, 'dist/plugin') } });
+  if (run.error) console.error(spawnFailureMessage(run.error));
   process.exitCode = run.status ?? 1;
 } finally { rmSync(staged, { recursive: true, force: true }); }
