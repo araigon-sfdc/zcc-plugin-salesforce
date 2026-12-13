@@ -209,12 +209,15 @@ describe('org agent sources', () => {
 
     it('frees the read when the temp folder cannot be made', async () => {
       const { service, execSf } = reader({ Help_v1: { target: 'Help.v1' } });
-      const saved = process.env.TMPDIR;
-      process.env.TMPDIR = join(tmpdir(), 'zcc-sf-missing-tmp', 'gone');
+      // os.tmpdir() reads TMPDIR on POSIX but TEMP/TMP on Windows.
+      const names = ['TMPDIR', 'TEMP', 'TMP'] as const;
+      const saved = names.map(name => process.env[name]);
+      const missing = join(tmpdir(), 'zcc-sf-missing-tmp', 'gone');
+      for (const name of names) process.env[name] = missing;
       try {
         await expect(service.readVersion(org, 'Help', 1)).rejects.toThrow('ENOENT');
       } finally {
-        if (saved === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = saved;
+        names.forEach((name, index) => { const value = saved[index]; if (value === undefined) delete process.env[name]; else process.env[name] = value; });
       }
       expect(execSf).not.toHaveBeenCalled();
       await expect(service.readVersion(org, 'Help', 1)).resolves.toEqual({ fullName: 'Help_v1', content: 'Help_v1 source' });
