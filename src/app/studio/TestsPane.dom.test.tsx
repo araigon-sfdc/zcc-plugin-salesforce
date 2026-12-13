@@ -8,6 +8,7 @@ import { TestsPane, expectLines, fixLoopPrompt, relativeTime, runSummary, type T
 import type { ScenarioCase, ScenarioSuite } from '../../../lib/studio-contract.js';
 import type { FixLoop } from '../../../lib/fix-loop.js';
 import { clearStudioRunWorkspaces } from './run-workspaces.js';
+import { pinLocale, unpinLocale } from '../../test/locale.js';
 
 const PATH = 'force-app/main/default/aiAuthoringBundles/MyBot/MyBot.agent';
 let realtime: ((payload: unknown) => void) | null = null;
@@ -18,6 +19,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  unpinLocale();
   delete (globalThis as Record<string, unknown>).__ZCC_PLUGIN_RUNTIME__;
 });
 
@@ -697,6 +699,7 @@ it('says when a filter matches nothing and shows a case that was never run', asy
 });
 
 it('summarises runs and formats relative times', () => {
+  pinLocale();
   const cases = suite().cases;
   expect(runSummary(cases, undefined)).toEqual({ pass: 0, fail: 0, ran: 0, at: 0 });
   expect(runSummary(cases, { refund: { outcome: 'pass', runId: 'r', at: 5 }, late: { outcome: 'inconclusive', runId: 'r', at: 9 }, gone: { outcome: 'fail', runId: 'r', at: 99 } })).toEqual({ pass: 1, fail: 0, ran: 2, at: 9 });

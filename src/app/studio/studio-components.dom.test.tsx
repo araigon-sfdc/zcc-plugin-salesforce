@@ -8,8 +8,10 @@ import { Explorer, buildAgentOutline, filterOutline, groupExplorerNodes, type Ou
 import { ProblemsPanel, sortDiagnostics } from './ProblemsPanel.js';
 import { ToolStrip } from './ToolStrip.js';
 import type { EditorTab } from './studio-layout.js';
+import { pinLocale, unpinLocale } from '../../test/locale.js';
 
 afterEach(cleanup);
+afterEach(unpinLocale);
 
 describe('ToolStrip', () => {
   const items = [{ id: 'a', title: 'Alpha', icon: <i /> }, { id: 'b', title: 'Beta', icon: <i />, badge: 120 }, { id: 'c', title: 'Gamma', icon: <i />, badge: 2 }];
@@ -357,6 +359,7 @@ describe('Explorer', () => {
     expect(p.onQuery).toHaveBeenCalledWith('x');
   });
   it('counts org agents not already on disk in one row that opens the Agents panel', () => {
+    pinLocale();
     const org: ExplorerNode[] = [{ kind: 'org-agent', apiName: 'QC' }, { kind: 'org-agent', apiName: 'Billing' }, { kind: 'org-agent', apiName: 'Bot' }];
     const p = props();
     const { rerender } = render(<Explorer {...p} nodes={org} orgLabel="dev-sandbox" orgAgentsMore />);
