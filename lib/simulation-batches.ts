@@ -156,6 +156,10 @@ export class SimulationBatches {
         engine: input.request.engine, source: input.source, scenario: lane.scenario, path: input.agentPath,
         ...(input.model ? { model: input.model } : {}), ...(lane.contextVariables?.length ? { contextVariables: lane.contextVariables } : {}),
         ...(input.threadId ? { threadId: input.threadId } : {}),
+        onWait: (seconds: number | null) => {
+          if (seconds === null) delete lane.note; else lane.note = 'Waiting for the Models API limit';
+          void this.touch(run);
+        },
         // The batch start was approved once (a click, or the guardrail in the thread); its lanes do not ask again.
         startedByUser: true,
       });
@@ -186,6 +190,7 @@ export class SimulationBatches {
         try { this.o.lab.end({ id }); } catch { /* already expired */ }
       }
       delete lane.sessionId;
+      delete lane.note;
       lane.endedAt = this.o.now();
       await this.touch(run);
     }

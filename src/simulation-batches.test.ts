@@ -175,6 +175,23 @@ describe('SimulationBatches', () => {
     expect(done.lanes[0]).toMatchObject({ status: 'error', error: 'judge down' });
   });
 
+  it('shows a lane note while the lab waits for the Models API limit and clears it after', async () => {
+    const t = setup();
+    let notes: Array<string | undefined> = [];
+    t.lab.send.mockImplementationOnce(async (input: { id: string; text: string }) => {
+      const wait = (t.lab.start.mock.calls[0]![0] as unknown as { onWait(seconds: number | null): void }).onWait;
+      wait(5);
+      notes.push((await t.batches.get('p1', 'b1', 0)).lanes[0]!.note);
+      wait(null);
+      notes.push((await t.batches.get('p1', 'b1', 0)).lanes[0]!.note);
+      return { turns: [{ role: 'user' as const, text: input.text }, { role: 'agent' as const, text: 'ok' }] };
+    });
+    await t.batches.start(start({}, parseSimulationRequest({ scenarios: [scenario('A', 1)] })));
+    const done = await t.batches.get('p1', 'b1', 1_000);
+    expect(notes).toEqual(['Waiting for the Models API limit', undefined]);
+    expect(done.lanes[0]!.note).toBeUndefined();
+  });
+
   it('never runs more lanes at once than parallel', async () => {
     const t = setup();
     await t.batches.start(start({}, parseSimulationRequest({ scenarios: Array.from({ length: 6 }, (_, i) => scenario(`s${i}`, 1)), parallel: 3 })));

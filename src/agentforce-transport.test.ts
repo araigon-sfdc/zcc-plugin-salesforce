@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AgentforceTransport } from '../lib/agentforce-transport.js';
+import { AgentforceTransport, rateLimitWaitSeconds } from '../lib/agentforce-transport.js';
 import type { ResolvedOrg } from '../lib/types.js';
 const org = { instanceUrl: 'https://test.my.salesforce.com', accessToken: 'SECRET' } as ResolvedOrg;
 const path = '/einstein/ai-agent/v1.1/preview/sessions';
@@ -76,5 +76,51 @@ describe('Agentforce bounded transport', () => {
     const c = new AbortController(); c.abort();
     await expect(transport.request('JWT', path, {}, undefined, c.signal)).rejects.toThrow();
     expect((await transport.request('JWT', path)).body).toEqual({});
+  });
+  describe('429 rate limit', () => {
+    const models = '/einstein/platform/v1/models/m/chat-generations';
+    const limited = (init: ResponseInit = {}, message = 'You have exceeded your rate limit. {limit=100, remaining=0, reset=7, key=tokens;minute;100}') => new Response(JSON.stringify({ message }), { status: 429, ...init });
+    it('waits for reset (or Retry-After) and replays at most twice, announcing each wait', async () => {
+      const sleep = vi.fn(async () => undefined);
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(limited()).mockResolvedValueOnce(limited({ headers: { 'retry-after': '3' } })).mockResolvedValueOnce(reply({ ok: 1 }));
+      const waits: number[] = [];
+      const result = await new AgentforceTransport(fetcher, sleep).request('JWT', models, {}, undefined, undefined, s => waits.push(s));
+      expect(result.body).toEqual({ ok: 1 });
+      expect(sleep.mock.calls.map(c => c[0])).toEqual([7000, 3000]);
+      expect(waits).toEqual([7, 3]);
+      expect(fetcher).toHaveBeenCalledTimes(3);
+    });
+    it('gives up after two retries with a message that says so', async () => {
+      const sleep = vi.fn(async () => undefined);
+      const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => limited());
+      await expect(new AgentforceTransport(fetcher, sleep).request('JWT', models, {})).rejects.toThrow('HTTP 429. Salesforce said: You have exceeded your rate limit. {limit=100, remaining=0, reset=7, key=tokens;minute;100}. Retried 2 times');
+      expect(fetcher).toHaveBeenCalledTimes(3);
+    });
+    it('never replays other failures', async () => {
+      const sleep = vi.fn(async () => undefined);
+      for (const status of [400, 500, 503]) {
+        const fetcher = vi.fn<typeof fetch>().mockResolvedValue(reply({}, status));
+        await expect(new AgentforceTransport(fetcher, sleep).request('JWT', models, {})).rejects.toThrow('not retried');
+        expect(fetcher).toHaveBeenCalledTimes(1);
+      }
+      expect(sleep).not.toHaveBeenCalled();
+    });
+    it('stops waiting when the run is cancelled', async () => {
+      const controller = new AbortController();
+      const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => limited());
+      const pending = new AgentforceTransport(fetcher).request('JWT', models, {}, undefined, controller.signal);
+      await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+      controller.abort(new Error('stopped'));
+      await expect(pending).rejects.toThrow('stopped');
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    });
+    it('parses the wait defensively and caps it at 65 seconds', () => {
+      expect(rateLimitWaitSeconds('12', {})).toBe(12);
+      expect(rateLimitWaitSeconds(null, { message: 'x {reset=30, y}' })).toBe(30);
+      expect(rateLimitWaitSeconds('Wed, 21 Oct 2026 07:28:00 GMT', {})).toBe(60);
+      expect(rateLimitWaitSeconds(null, {})).toBe(60);
+      expect(rateLimitWaitSeconds('9999', {})).toBe(65);
+      expect(rateLimitWaitSeconds('0', {})).toBe(1);
+    });
   });
 });
