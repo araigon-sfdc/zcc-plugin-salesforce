@@ -31,6 +31,19 @@ describe('Agentforce bounded transport', () => {
     await expect(transport.request('JWT', path)).rejects.toThrow('404');
     expect(fetcher).toHaveBeenCalledTimes(3);
   });
+  it('sends x-client-feature-id only on Models API calls, never on preview session calls', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => reply({}));
+    const transport = new AgentforceTransport(fetcher);
+    const models = '/einstein/platform/v1/models/example/chat-generations';
+    await transport.request('JWT', path, { test: true });
+    await transport.request('JWT', `${path}/abc/messages`, { message: {} });
+    await transport.request('JWT', models, {});
+    const headers = fetcher.mock.calls.map(c => (c[1] as RequestInit).headers as Record<string, string>);
+    expect(headers[0]).not.toHaveProperty('x-client-feature-id');
+    expect(headers[1]).not.toHaveProperty('x-client-feature-id');
+    expect(headers[2]['x-client-feature-id']).toBe('ai-platform-models-connected-app');
+    for (const h of headers) expect(h).toEqual(expect.objectContaining({ 'x-client-name': 'zana', 'x-attributed-client': 'no-builder', 'x-sfdc-app-context': 'EinsteinGPT' }));
+  });
   it('bounds both declared and streaming bodies; tolerates empty/non-JSON errors', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response('x', { headers: { 'content-length': '3000000' } })).mockResolvedValueOnce(new Response('x'.repeat(2097153))).mockResolvedValueOnce(new Response('<html>', { status: 500 })).mockResolvedValueOnce(new Response(null, { status: 500 }));
     const transport = new AgentforceTransport(fetcher);
