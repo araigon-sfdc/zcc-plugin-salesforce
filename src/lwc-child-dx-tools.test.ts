@@ -21,7 +21,9 @@ async function setup() {
   await save(`${relativeBundle}/qaHello.html`, '<template><p>{message}</p></template>');
   const { zcc, harness } = createFakePluginHost({ pluginId: 'salesforce', listProjects: async () => [{ id: 'p', name: 'Plugin repository', path: root, local: true }] }); cleanups.push(() => harness.dispose());
   const deps = createNodeDeps(); deps.execSf = vi.fn(async () => ({ code: 0, stdout: '{"result":{"sandboxes":[]}}', stderr: '' }));
-  const runtime = await toolkitRuntimeLoader()();
+  const runtime = await toolkitRuntimeLoader()().catch((error: unknown) => {
+    throw new Error(`${error instanceof Error ? error.message : String(error)} These tests use the built toolkit runtime: run \`npm run build\` first.`);
+  });
   const execute = vi.fn(runtime.executeTool);
   await createSalesforcePlugin(zcc, deps, undefined, async () => ({ ...runtime, executeTool: execute }));
   const tool = (name: string) => harness.agentTools.find(row => row.name === name)!;

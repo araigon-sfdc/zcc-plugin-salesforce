@@ -42,6 +42,8 @@ npm run package
 npm run check:package
 ```
 
+Some tests read build output (the toolkit runtime and `playground/dist`), so run `npm run build` before `npm test` in a fresh checkout. Without it those tests fail with a message that names the build step.
+
 `dist/plugin` is the complete compiled runtime. The `runtime` branch and `v*` release tags contain this runtime so Git installs require neither npm nor compilation on the user's machine. `main` contains the source and tests. Update the package version, then run the **Release plugin** workflow to publish a new version. Plugins → Updates controls adoption independently of Zana releases.
 
 The SDK/UI are pinned MIT-licensed build snapshots in `vendor/`; see `vendor/PROVENANCE.md`. The older AgentScript Monaco peer range is intentionally tolerated via `.npmrc`, matching the established editor versions. No credentials are included. Existing Salesforce CLI connections remain in the CLI's own authentication store.

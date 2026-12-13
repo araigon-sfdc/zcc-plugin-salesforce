@@ -232,6 +232,7 @@ describe('salesforce plugin contract', () => {
   it('packages the Agentforce playground under playground/dist', () => {
     const build = readFileSync(join(root, 'scripts/build-app.mjs'), 'utf8');
     expect(build).toContain('playground/vite.config.ts');
+    expect(existsSync(join(root, 'playground/dist/index.html')), 'playground/dist is missing: run `npm run build` before `npm test`').toBe(true);
     const html = readFileSync(join(root, 'playground/dist/index.html'), 'utf8');
     expect(html).toContain('/plugins/salesforce/assets/playground/dist/');
     expect(existsSync(join(root, 'playground/dist/assets'))).toBe(true);
