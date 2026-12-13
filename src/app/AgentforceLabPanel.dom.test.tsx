@@ -73,7 +73,7 @@ describe('Agentforce rehearsal UI', () => {
     choosePicklistValue(screen.getByLabelText('Conversation budget'), '1');
     await startRun(/Run AI role-play/);
     await screen.findByText('Run complete');
-    expect(rpc).toHaveBeenCalledWith('salesforce', 'agentLab.run', expect.objectContaining({ engine, path: 'Helper.agent', contextVariables }));
+    expect(rpc).toHaveBeenCalledWith('salesforce', 'agentLab.run', expect.objectContaining({ engine, path: 'Helper.agent', contextVariables, startedByUser: true }));
     fireEvent.change(screen.getByLabelText('Count value'), { target: { value: '2' } });
     expect(screen.getByText('These edits will apply when you start a new run.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Save as test case' }));
@@ -130,6 +130,8 @@ describe('Agentforce rehearsal UI', () => {
     await startRun(/Start conversation/);
     await screen.findByText('Conversation ready');
     expect(rpc.mock.calls.find(c => c[1] === 'agentLab.start')![2].contextVariables).toEqual([{ name: 'locale', type: 'Text', value: 'fr' }]);
+    // The click on Start is the approval, so the run needs no thread to confirm a production org.
+    expect(rpc.mock.calls.find(c => c[1] === 'agentLab.start')![2].startedByUser).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Clear overrides' }));
     expect(screen.getByText(/current conversation keeps its original context/)).toBeTruthy();
     await startRun(/New conversation/);

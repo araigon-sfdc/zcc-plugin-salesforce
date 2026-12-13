@@ -165,6 +165,17 @@ describe('Agentforce lab', () => {
     expect(authorize).toHaveBeenLastCalledWith(expect.anything(), { engine: 'rehearsal', threadId: '', startedByUser: true });
     expect(bootstrap).toHaveBeenCalledOnce();
   });
+  it('passes the user-start flag through run() to authorize, and only when it is exactly true', async () => {
+    const { request, bootstrap, connect, args } = setup();
+    const authorize = vi.fn(async () => { throw new Error('stop'); });
+    const lab = new AgentforceLab({ connect, scope: () => 'project-a', authorize, transport: { request, bootstrap } });
+    await expect(lab.run({ ...args, startedByUser: true })).rejects.toThrow('stop');
+    expect(authorize).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ startedByUser: true }));
+    for (const value of ['true', 1, undefined]) {
+      await expect(lab.run({ ...args, startedByUser: value })).rejects.toThrow('stop');
+      expect(authorize).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ startedByUser: false }));
+    }
+  });
 });
 describe('scenario and verdict contracts', () => {
   it('rejects oversized/empty criteria, invalid turn limits and false green evidence', () => {
