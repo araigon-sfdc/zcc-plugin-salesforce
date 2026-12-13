@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
@@ -73,6 +73,6 @@ describe('salesforce session kernel is portable', () => {
       const src = readFileSync(path, 'utf8');
       return /from ['"]@zana-ai\/zcc-plugin-sdk/.test(src);
     });
-    expect(hostImports.map((path) => relative(pluginRoot, path))).toEqual(['lib/plugin.ts']);
+    expect(hostImports.map((path) => relative(pluginRoot, path).split(sep).join('/'))).toEqual(['lib/plugin.ts']);
   });
 });

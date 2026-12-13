@@ -1,6 +1,6 @@
 import { mkdtemp, realpath, mkdir, writeFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createNodeDeps } from '../lib/node-deps.js';
 import { findLwcComponent, inspectLwc, normalizeLwcPath, resolveLwcProjectRoot, resolveLwcToolkitProjectRoot, scanLwcComponents } from '../lib/lwc.js';
@@ -82,7 +82,7 @@ it('requires an exact path to choose duplicate bundle names across packages', as
   for (const pkg of ['one', 'two']) await f.write(`${pkg}/main/default/lwc/hello/hello.js-meta.xml`, '<xml/>');
   const components = scanLwcComponents(f.root, f.deps);
   expect(findLwcComponent(components, 'hello')).toBeNull();
-  expect(findLwcComponent(components, 'hello', 'one/main/default/lwc/hello')?.dir).toContain('/one/');
-  expect(findLwcComponent(components, undefined, 'two/main/default/lwc/hello/hello')?.dir).toContain('/two/');
+  expect(findLwcComponent(components, 'hello', 'one/main/default/lwc/hello')?.dir).toContain(`${sep}one${sep}`);
+  expect(findLwcComponent(components, undefined, 'two/main/default/lwc/hello/hello')?.dir).toContain(`${sep}two${sep}`);
   expect(findLwcComponent(components, 'hello', 'unrelated/hello')).toBeNull();
 });

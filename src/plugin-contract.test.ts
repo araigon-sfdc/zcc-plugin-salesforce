@@ -357,7 +357,7 @@ describe('salesforce plugin behavior', () => {
     await expect(harness.callRpc('project.generate', { name: 'Acme', outputDir: '/tmp/ws' })).resolves.toEqual({
       ok: true,
       name: 'Acme',
-      path: '/tmp/ws/Acme'
+      path: join('/tmp/ws', 'Acme')
     });
     await expect(harness.callRpc('project.generate', { name: 'foo/bar', outputDir: '/tmp/ws' })).resolves.toMatchObject({
       ok: false,

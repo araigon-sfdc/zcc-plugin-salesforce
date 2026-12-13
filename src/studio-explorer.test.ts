@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildLocalExplorer, buildLocalExplorerAsync, EXPLORER_LIMITS, referencedTargets, registerStudioExplorer } from '../lib/studio-explorer.js';
 import { createNodeDeps } from '../lib/node-deps.js';
@@ -150,7 +150,7 @@ describe('buildLocalExplorer', () => {
     const readdir = vi.spyOn(deps, 'readdir');
     const nodes = buildLocalExplorer(project(extra), deps).nodes;
     expect(nodes.filter(node => node.kind === 'apex' && /^C\d+$/.test(node.apiName) && node.path)).toHaveLength(20);
-    const classDirReads = readdir.mock.calls.filter(([path]) => String(path).endsWith('/classes'));
+    const classDirReads = readdir.mock.calls.filter(([path]) => String(path).endsWith(`${sep}classes`));
     // Agent listing plus the one action index; it used to be one walk per target.
     expect(classDirReads).toHaveLength(2);
   });
