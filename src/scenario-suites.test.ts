@@ -7,16 +7,18 @@ import { STUDIO_RPC } from '../lib/studio-contract.js';
 import type { TurnTrace } from '../lib/studio-contract.js';
 import { emptyBuilderResources, type BuilderScorer } from '../lib/studio-builder-contract.js';
 import { builderResourcesKey } from '../lib/studio-builder.js';
+import { join } from 'node:path';
+import { PosixKeyMap, posixKey, fakeRealpath, keyed, nativePath } from './test/posix-paths.js';
 
-const ROOT = '/proj';
+const ROOT = nativePath('/proj');
 function fsFake(initial: Record<string, string> = {}, links: Record<string, string> = {}) {
-  const files = new Map(Object.entries(initial));
+  const files = new PosixKeyMap(Object.entries(initial));
   const deps = {
-    realpath: (p: string) => links[p] ?? p,
-    stat: (p: string): 'file' | 'dir' | 'missing' => files.has(p) ? 'file' : p === ROOT || [...files.keys()].some(k => k.startsWith(`${p}/`)) ? 'dir' : 'missing',
-    readFile: (p: string) => files.get(p) ?? null,
-    readdir: (p: string) => [...new Set([...files.keys()].filter(k => k.startsWith(`${p}/`)).map(k => k.slice(p.length + 1).split('/')[0]!))],
-    writeFile: (p: string, c: string) => { files.set(p, c); }
+    realpath: fakeRealpath(links),
+    stat: keyed((p: string): 'file' | 'dir' | 'missing' => files.has(p) ? 'file' : p === posixKey(ROOT) || [...files.keys()].some(k => k.startsWith(`${p}/`)) ? 'dir' : 'missing'),
+    readFile: keyed((p: string) => files.get(p) ?? null),
+    readdir: keyed((p: string) => [...new Set([...files.keys()].filter(k => k.startsWith(`${p}/`)).map(k => k.slice(p.length + 1).split('/')[0]!))]),
+    writeFile: keyed((p: string, c: string) => { files.set(p, c); })
   };
   return { files, deps };
 }
@@ -264,7 +266,7 @@ describe('suite paths', () => {
   });
   it('refuses anything but a flat tests/<name>.scenario.json inside the root', () => {
     const { deps } = fsFake({ [`${ROOT}/tests/a.scenario.json`]: '{}' });
-    expect(confineSuitePath(ROOT, 'tests/a.scenario.json', deps)).toBe(`${ROOT}/tests/a.scenario.json`);
+    expect(confineSuitePath(ROOT, 'tests/a.scenario.json', deps)).toBe(join(ROOT, 'tests', 'a.scenario.json'));
     for (const bad of ['../x.scenario.json', 'tests/../a.scenario.json', 'tests/sub/a.scenario.json', 'tests/a.json', '/etc/passwd', 'a.scenario.json', 'tests/.hidden.scenario.json']) {
       expect(() => confineSuitePath(ROOT, bad, deps), bad).toThrow(/Scenario|live at/);
     }
@@ -272,7 +274,7 @@ describe('suite paths', () => {
   it('confines eval specs to tests/<name>.eval.yaml', () => {
     const { deps } = fsFake();
     expect(specPathForSuite('tests/Bot.scenario.json')).toBe('tests/Bot.eval.yaml');
-    expect(confineSuitePath(ROOT, 'tests/Bot.eval.yaml', deps, 'spec')).toBe(`${ROOT}/tests/Bot.eval.yaml`);
+    expect(confineSuitePath(ROOT, 'tests/Bot.eval.yaml', deps, 'spec')).toBe(join(ROOT, 'tests', 'Bot.eval.yaml'));
     expect(() => confineSuitePath(ROOT, 'tests/Bot.scenario.json', deps, 'spec')).toThrow(/Eval specs live at/);
     expect(() => confineSuitePath(ROOT, 'tests/Bot.eval.yaml', deps)).toThrow(/Scenario suites live at/);
   });
@@ -582,7 +584,7 @@ describe('ScenarioSuites specs and org evals', () => {
   it('writes the spec beside the suite, overwrites its own file and refuses anyone else\'s', async () => {
     const s = withSuite();
     const written = await s.suites.writeSpec({ agentPath, apiName: 'Bot_Api' });
-    expect(written).toMatchObject({ specPath: 'tests/Bot.eval.yaml', absolute: specFile, multiTurn: ['greet'] });
+    expect(written).toMatchObject({ specPath: 'tests/Bot.eval.yaml', absolute: join(ROOT, 'tests', 'Bot.eval.yaml'), multiTurn: ['greet'] });
     expect(s.files.get(specFile)).toBe(written.text);
     expect(written.text).toContain('subjectName: "Bot_Api"');
     await expect(s.suites.writeSpec({ agentPath, apiName: 'Bot_Api' })).resolves.toMatchObject({ specPath: 'tests/Bot.eval.yaml' });
@@ -600,7 +602,7 @@ describe('ScenarioSuites specs and org evals', () => {
     });
     const out = await s.suites.evaluate({ agentPath, apiName: 'Bot' }, runEval);
     expect(out).toMatchObject({ summary: '1 of 2 passed', lastEval: { org: 'dev', orgId: '00D1', passed: false, perCase: true, botVersionId: 'v-2', specPath: 'tests/Bot.eval.yaml', multiTurn: ['greet'], results: { refund: { outcome: 'pass' }, greet: { outcome: 'fail' } } } });
-    expect(runEval).toHaveBeenCalledWith(expect.objectContaining({ absolute: specFile, specPath: 'tests/Bot.eval.yaml' }));
+    expect(runEval).toHaveBeenCalledWith(expect.objectContaining({ absolute: join(ROOT, 'tests', 'Bot.eval.yaml'), specPath: 'tests/Bot.eval.yaml' }));
     expect(s.changed).toHaveBeenCalledWith({ path: 'tests/Bot.scenario.json', kind: 'suites' });
     expect((await s.suites.list(agentPath))[0]!.lastEval!.results.greet!.outcome).toBe('fail');
     // A saved suite keeps showing its last eval.
@@ -748,7 +750,7 @@ describe('registerStudioPreview', () => {
       expect(spec.text).toContain('subjectName: "Bot_Api"');
       const evaluated = await h.call(STUDIO_RPC.suiteEval, { agentPath });
       expect(evaluated).toMatchObject({ ok: true, lastEval: { org: 'dev', results: { refund: { outcome: 'pass' }, late: { outcome: 'fail' }, 'cancel-my-order': { outcome: 'inconclusive' } } } });
-      expect(h.runEval).toHaveBeenCalledWith(expect.objectContaining({ apiName: 'Bot_Api', specPath: 'tests/Bot.eval.yaml', absolute: `${ROOT}/tests/Bot.eval.yaml` }));
+      expect(h.runEval).toHaveBeenCalledWith(expect.objectContaining({ apiName: 'Bot_Api', specPath: 'tests/Bot.eval.yaml', absolute: join(ROOT, 'tests', 'Bot.eval.yaml') }));
       h.runEval.mockResolvedValueOnce({ ok: false, code: 'refused', error: 'Allow reads first.' } as never);
       expect(await h.call(STUDIO_RPC.suiteEval, { agentPath })).toEqual({ ok: false, code: 'refused', error: 'Allow reads first.' });
     });

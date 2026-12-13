@@ -12,6 +12,7 @@ import {
 import type { SalesforceSdk } from "../lib/sdk-contract.js";
 import type { SalesforceDeps, PluginSettingsValues } from "../lib/types.js";
 import type { SalesforceOperation } from "../lib/workbench-contract.js";
+import { nativePath } from "./test/posix-paths.js";
 
 function fixture() {
   const stored = new Map<string, unknown>();
@@ -30,7 +31,7 @@ function fixture() {
     now: () => Date.now(),
     realpath: (path: string) => {
       if (path.includes("missing")) throw Error("missing");
-      return path.includes("escape") ? "/outside" : path;
+      return nativePath(path.includes("escape") ? "/outside" : path);
     },
     exists: (path: string) => path.endsWith("sfdx-project.json"),
     readFile: () => '{"packageDirectories":[{"path":"force-app"}]}',
@@ -147,10 +148,10 @@ describe("project target snapshots", () => {
     expect(results).toMatchObject([
       {
         defaultOrg: "alpha",
-        projectRoot: "/alpha",
+        projectRoot: nativePath("/alpha"),
         key: "sf:project:a:history",
       },
-      { defaultOrg: "beta", projectRoot: "/beta" },
+      { defaultOrg: "beta", projectRoot: nativePath("/beta") },
     ]);
     expect(
       await f.contexts.resolve({
@@ -160,7 +161,7 @@ describe("project target snapshots", () => {
       }),
     ).toMatchObject({
       targetSource: "override",
-      settings: { defaultOrg: "override", projectRoot: "/alpha" },
+      settings: { defaultOrg: "override", projectRoot: nativePath("/alpha") },
     });
     expect(await f.contexts.settings()).toBe(f.settings);
     expect(f.contexts.key("history")).toBe("history");
@@ -207,7 +208,7 @@ describe("workbench evidence and operations", () => {
     await f.run(() => f.service.start({ kind: "retrieve.start", components: ["ApexClass:One"] }));
     await f.settle();
     expect(f.changed.mock.calls).toEqual([[{ projectId: "a" }]]);
-    expect(f.sdk.execSf).toHaveBeenCalledWith(expect.arrayContaining(["project", "retrieve", "start"]), { cwd: "/alpha", timeoutMs: 120_000 });
+    expect(f.sdk.execSf).toHaveBeenCalledWith(expect.arrayContaining(["project", "retrieve", "start"]), { cwd: nativePath("/alpha"), timeoutMs: 120_000 });
     await f.run(() => f.service.list(), { projectId: "b" });
     expect(f.changed).toHaveBeenCalledTimes(1);
   });
@@ -360,7 +361,7 @@ describe("workbench evidence and operations", () => {
         "--tests",
         "OneTest",
       ]),
-      { cwd: "/alpha", timeoutMs: 120_000 },
+      { cwd: nativePath("/alpha"), timeoutMs: 120_000 },
     );
     f.settings.defaultOrg = "another";
     f.sdk.execSf.mockResolvedValue({
@@ -376,7 +377,7 @@ describe("workbench evidence and operations", () => {
     });
     expect(f.sdk.execSf).toHaveBeenLastCalledWith(
       expect.arrayContaining(["report", "--target-org", "shared"]),
-      { cwd: "/alpha", timeoutMs: 120_000 },
+      { cwd: nativePath("/alpha"), timeoutMs: 120_000 },
     );
     await expect(
       f.run(() => f.service.report({ operationId: operation.id }), {

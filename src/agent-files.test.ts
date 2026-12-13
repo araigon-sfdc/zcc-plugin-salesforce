@@ -15,6 +15,7 @@ import {
 } from '../lib/agent-files.js';
 import type { SalesforceDeps } from '../lib/types.js';
 import { AGENT_SOURCE_MAX } from '../lib/studio-contract.js';
+import { nativePath, posixKey } from './test/posix-paths.js';
 
 const dirs: string[] = [];
 
@@ -28,13 +29,13 @@ function memFs(files: Record<string, string>, extraDirs: Record<string, string[]
     execSf: async () => ({ code: 1, stdout: '', stderr: '' }),
     request: async () => ({ status: 500, json: null, text: '' }),
     now: () => 0,
-    exists: (path) => path in files || path in dirsMap,
-    stat: (path) => (path in dirsMap ? 'dir' : path in files ? 'file' : 'missing'),
-    readFile: (path) => files[path] ?? null,
-    readdir: (path) => dirsMap[path] ?? [],
-    realpath: (path) => path,
+    exists: (path) => posixKey(path) in files || posixKey(path) in dirsMap,
+    stat: (path) => (posixKey(path) in dirsMap ? 'dir' : posixKey(path) in files ? 'file' : 'missing'),
+    readFile: (path) => files[posixKey(path)] ?? null,
+    readdir: (path) => dirsMap[posixKey(path)] ?? [],
+    realpath: (path) => nativePath(path),
     writeFile: (path, content) => {
-      files[path] = content;
+      files[posixKey(path)] = content;
     },
     spawnContained: async () => ({ code: 0, stdout: '', stderr: '' })
   };
@@ -242,11 +243,11 @@ describe('agent inventory canonical identities', () => {
     deps.readFileBounded = vi.fn((path, maxBytes) => { expect(maxBytes).toBe(64_000); return read(path); });
     expect(item(deps)).toHaveProperty('versionNumber', 2);
     expect(deps.readFileBounded).toHaveBeenCalledOnce();
-    expect(deps.readFile).toHaveBeenCalledWith('/proj/force-app/Unrelated_42.agent');
-    expect((deps.readFile as ReturnType<typeof vi.fn>).mock.calls.filter(([path]) => path === '/proj/force-app/Unrelated_42.agent')).toHaveLength(1);
+    expect(deps.readFile).toHaveBeenCalledWith(nativePath('/proj/force-app/Unrelated_42.agent'));
+    expect((deps.readFile as ReturnType<typeof vi.fn>).mock.calls.filter(([path]) => path === nativePath('/proj/force-app/Unrelated_42.agent'))).toHaveLength(1);
     vi.mocked(deps.readFile).mockClear();
     expect(listAgentFiles('/proj', deps, { bundlesOnly: true })[0]).toHaveProperty('versionNumber', 2);
-    expect(vi.mocked(deps.readFile).mock.calls.filter(([path]) => path === '/proj/force-app/Unrelated_42.agent')).toHaveLength(1);
+    expect(vi.mocked(deps.readFile).mock.calls.filter(([path]) => path === nativePath('/proj/force-app/Unrelated_42.agent'))).toHaveLength(1);
   });
 
   it('bounds legacy metadata IO by UTF-8 bytes and tolerates unreadable or refused metadata', () => {
@@ -261,7 +262,7 @@ describe('agent inventory canonical identities', () => {
       expect(item(deps)).not.toHaveProperty('agentApiName');
     }
     const deps = fixture(metadata('Canonical.v2'));
-    deps.realpath = path => path.endsWith('.bundle-meta.xml') ? '/outside/Secret.bundle-meta.xml' : path;
+    deps.realpath = path => path.endsWith('.bundle-meta.xml') ? '/outside/Secret.bundle-meta.xml' : nativePath(path);
     expect(item(deps)).not.toHaveProperty('agentApiName');
   });
 

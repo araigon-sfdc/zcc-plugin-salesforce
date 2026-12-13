@@ -29,21 +29,15 @@ import {
   validateArgs
 } from '../lib/agent.js';
 import type { SalesforceDeps } from '../lib/types.js';
+import { memFsDeps, nativePath } from './test/posix-paths.js';
 
 function memFs(files: Record<string, string>, dirs: Record<string, string[]>): SalesforceDeps {
   return {
     execSf: async () => ({ code: 1, stdout: '', stderr: 'unexpected' }),
     request: async () => ({ status: 500, json: null, text: '' }),
     now: () => 1,
-    exists: (path) => path in files || path in dirs,
-    stat: (path) => (path in dirs ? 'dir' : path in files ? 'file' : 'missing'),
-    readFile: (path) => files[path] ?? null,
-    readdir: (path) => dirs[path] ?? [],
-    realpath: (path) => path,
-    spawnContained: async () => ({ code: 0, stdout: 'ok', stderr: '' }),
-    writeFile: (path, content) => {
-      files[path] = content;
-    }
+    ...memFsDeps(files, dirs),
+    spawnContained: async () => ({ code: 0, stdout: 'ok', stderr: '' })
   };
 }
 
@@ -111,7 +105,7 @@ describe('sf_agent parse and inspect', () => {
   });
 
   it('scans only confined package-directory .agent files', () => {
-    const bundles = scanAgentBundles('/proj', agentFs);
+    const bundles = scanAgentBundles(nativePath('/proj'), agentFs);
     expect(bundles.map((row) => row.apiName).sort()).toEqual(['Empty', 'MyBot']);
     expect(findAgentBundle(bundles, 'MyBot')?.hasStartAgent).toBe(true);
     expect(findAgentBundle(bundles, undefined, 'force-app/Empty.agent')?.apiName).toBe('Empty');
@@ -124,7 +118,7 @@ describe('sf_agent parse and inspect', () => {
   });
 
   it('resolves the official compiler bin under the DX project', () => {
-    expect(resolveAgentCompilerBin('/proj', agentFs)).toBe('/proj/node_modules/.bin/agent-script');
+    expect(resolveAgentCompilerBin(nativePath('/proj'), agentFs)).toBe(nativePath('/proj/node_modules/.bin/agent-script'));
     expect(resolveAgentCompilerBin('/proj', memFs({}, {}))).toBeNull();
   });
 });
@@ -151,7 +145,7 @@ describe('sf_agent compile probes and CLI parsing', () => {
         return { code: 1, stdout: '', stderr: 'unexpected' };
       }
     };
-    await expect(probeAgentCapabilities('/proj', deps)).resolves.toEqual({ compiler: 'library', pluginOk: true });
+    await expect(probeAgentCapabilities(nativePath('/proj'), deps)).resolves.toEqual({ compiler: 'library', pluginOk: true });
   });
 
   it('falls back to the sf agent CLI when the library bin is absent', async () => {
@@ -159,7 +153,7 @@ describe('sf_agent compile probes and CLI parsing', () => {
       ...memFs({}, {}),
       execSf: async () => ({ code: 0, stdout: 'preview publish activate validate\n', stderr: '' })
     };
-    await expect(probeAgentCapabilities('/proj', deps)).resolves.toEqual({ compiler: 'cli', pluginOk: true });
+    await expect(probeAgentCapabilities(nativePath('/proj'), deps)).resolves.toEqual({ compiler: 'cli', pluginOk: true });
   });
 
   it('parses sf JSON, preview digests, and eval specs', () => {

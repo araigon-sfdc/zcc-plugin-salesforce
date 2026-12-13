@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { doctorFailure, formatDoctor, runDoctor } from '../lib/doctor.js';
 import { ConnectionError } from '../lib/connection.js';
 import type { DoctorReport, SalesforceDeps } from '../lib/types.js';
+import { memFsDeps, nativePath } from './test/posix-paths.js';
 
 function agentFields(
   overrides?: Partial<Pick<DoctorReport, 'agentCompiler' | 'agentPluginOk' | 'agentEvalOk' | 'agentBundleCount'>>
@@ -232,12 +233,9 @@ describe('doctor', () => {
           if (args[0] === 'agent') return { code: 0, stdout: 'validate preview publish activate\n', stderr: '' };
           return { code: 1, stdout: '', stderr: 'unexpected' };
         }),
-        exists: (path) => path in files || path in dirs,
-        stat: (path) => (path in dirs ? 'dir' : path in files ? 'file' : 'missing'),
-        readFile: (path) => files[path] ?? null,
-        readdir: (path) => dirs[path] ?? []
+        ...memFsDeps(files, dirs)
       },
-      { defaultOrg: '', apiVersion: '62.0', projectRoot: '/proj', agentScriptDialect: 'agentforce' }
+      { defaultOrg: '', apiVersion: '62.0', projectRoot: nativePath('/proj'), agentScriptDialect: 'agentforce' }
     );
     expect(report.agentBundleCount).toBe(1);
     expect(report.agentCompiler).toBe('cli');
